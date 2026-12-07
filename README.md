@@ -86,8 +86,10 @@ The link is found in any copied text: "look: https://...", `www.site.com`, or ju
   (no indicator, nothing happens on release): onto itself or its own subfolders, or anywhere that would push the deepest subfolder below level 5.
   Esc or releasing outside the list cancels, and long lists scroll near the edges.
 - **Link**: a title, an optional description and a folder. Clicking the card opens the link in the browser;
-  on hover there are "open", "copy", "edit" and "delete" buttons, and the right-click menu offers the same plus "Move to...".
-  Deleting can be undone with the "Undo" button.
+  on hover there are "open", "copy", "edit" and "delete" buttons, and the right-click menu offers the same plus "Move to...",
+  which opens a scrollable folder tree (with a search field when there are more than 8 folders). Deleting asks first (title and address are shown,
+  Esc or a click outside cancels; Enter does not delete) and can be undone afterwards with the "Undo" button.
+- **Icons** are [Lucide](https://lucide.dev) (ISC licence, `assets/icons/LICENSE-lucide.txt`), taken from lucide-static 1.88.0.
 - **Sorting**: newest or oldest first, by title A→Z and Z→A, by website.
 - **Search** over the title, description and address at once, with the matches highlighted. It forgives typos ("githab"),
   skipped letters ("gthb"), treats "ё" as "е", and understands a query typed in the wrong layout ("пшерги" finds GitHub). Esc clears the search.

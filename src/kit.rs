@@ -2,137 +2,93 @@
 //! icons, navigation rows, menu items, input fields, the domain monogram tile.
 
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, Frame, Id, Margin, Painter, Pos2, Rect, Response, Sense, Shape, Stroke,
-    RichText, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
+    self, Align2, Color32, CursorIcon, Frame, Id, Margin, Painter, Pos2, Rect, Response, Sense, Stroke,
+    RichText, StrokeKind, TextEdit, Ui, pos2, vec2,
     text::{LayoutJob, TextFormat, TextWrapping},
 };
 
+use crate::icons;
 use crate::theme::{self, Pal, hex, mix};
 
 pub type IconFn = fn(&Painter, Pos2, Color32);
 
 // ───────────────────────── icons ─────────────────────────
 
-fn poly(painter: &Painter, c: Pos2, pts: &[(f32, f32)], closed: bool, s: Stroke) {
-    let pts: Vec<Pos2> = pts.iter().map(|&(x, y)| c + vec2(x, y)).collect();
-    if closed {
-        painter.add(Shape::closed_line(pts, s));
-    } else {
-        painter.add(Shape::line(pts, s));
-    }
-}
-
-/// Capsule outline along the direction `dir`.
-fn capsule(painter: &Painter, center: Pos2, dir: Vec2, half: f32, r: f32, s: Stroke) {
-    let n = vec2(-dir.y, dir.x);
-    let mut pts = Vec::new();
-    for (end, d, nn) in [(center + dir * half, dir, n), (center - dir * half, -dir, -n)] {
-        for i in 0..=10 {
-            let t = std::f32::consts::FRAC_PI_2 - std::f32::consts::PI * i as f32 / 10.0;
-            pts.push(end + (d * t.cos() + nn * t.sin()) * r);
-        }
-    }
-    painter.add(Shape::closed_line(pts, s));
-}
-
+/// Lucide glyphs (see `icons.rs`), one function per use so they fit `IconFn`.
 pub fn icon_link(p: &Painter, c: Pos2, col: Color32) {
-    let d = vec2(1.0, -1.0).normalized();
-    let s = Stroke::new(1.5, col);
-    capsule(p, c - d * 2.6, d, 2.2, 2.6, s);
-    capsule(p, c + d * 2.6, d, 2.2, 2.6, s);
+    icons::draw(p, c, col, icons::LINK);
 }
 
 pub fn icon_inbox(p: &Painter, c: Pos2, col: Color32) {
-    let s = Stroke::new(1.5, col);
-    poly(p, c, &[(-7.0, 0.5), (-4.5, -5.0), (4.5, -5.0), (7.0, 0.5), (7.0, 5.0), (-7.0, 5.0)], true, s);
-    poly(p, c, &[(-7.0, 0.5), (-3.0, 0.5), (-2.0, 2.5), (2.0, 2.5), (3.0, 0.5), (7.0, 0.5)], false, s);
+    icons::draw(p, c, col, icons::INBOX);
 }
 
 pub fn icon_folder(p: &Painter, c: Pos2, col: Color32) {
-    let s = Stroke::new(1.5, col);
-    poly(p, c, &[(-7.0, -5.0), (-2.5, -5.0), (-1.0, -3.2), (7.0, -3.2), (7.0, 5.0), (-7.0, 5.0)], true, s);
+    icons::draw(p, c, col, icons::FOLDER);
 }
 
 pub fn icon_gear(p: &Painter, c: Pos2, col: Color32) {
-    p.circle_stroke(c, 4.2, Stroke::new(1.5, col));
-    p.circle_filled(c, 1.4, col);
-    for k in 0..8 {
-        let a = k as f32 * std::f32::consts::TAU / 8.0;
-        let d = vec2(a.cos(), a.sin());
-        p.line_segment([c + d * 4.6, c + d * 7.0], Stroke::new(1.5, col));
-    }
+    icons::draw(p, c, col, icons::SETTINGS);
 }
 
 pub fn icon_plus(p: &Painter, c: Pos2, col: Color32) {
-    let s = Stroke::new(1.5, col);
-    p.line_segment([c + vec2(-5.5, 0.0), c + vec2(5.5, 0.0)], s);
-    p.line_segment([c + vec2(0.0, -5.5), c + vec2(0.0, 5.5)], s);
+    icons::draw(p, c, col, icons::PLUS);
 }
 
 pub fn icon_search(p: &Painter, c: Pos2, col: Color32) {
-    let s = Stroke::new(1.5, col);
-    p.circle_stroke(c + vec2(-1.5, -1.5), 5.0, s);
-    p.line_segment([c + vec2(2.2, 2.2), c + vec2(6.0, 6.0)], Stroke::new(1.5, col));
+    icons::draw(p, c, col, icons::SEARCH);
 }
 
 pub fn icon_copy(p: &Painter, c: Pos2, col: Color32) {
-    let s = Stroke::new(1.5, col);
-    p.rect_stroke(Rect::from_min_max(c + vec2(-2.0, -2.0), c + vec2(6.0, 6.0)), 2.0, s, StrokeKind::Middle);
-    poly(p, c, &[(-6.0, 2.5), (-6.0, -4.5), (-4.5, -6.0), (2.5, -6.0)], false, s);
+    icons::draw(p, c, col, icons::COPY);
 }
 
 pub fn icon_edit(p: &Painter, c: Pos2, col: Color32) {
-    let s = Stroke::new(1.5, col);
-    poly(p, c, &[(-5.5, 5.5), (-5.0, 2.5), (3.0, -5.5), (5.5, -3.0), (-2.5, 5.0)], true, s);
-    p.line_segment([c + vec2(1.0, -3.5), c + vec2(3.5, -1.0)], s);
+    icons::draw(p, c, col, icons::PENCIL);
 }
 
 pub fn icon_trash(p: &Painter, c: Pos2, col: Color32) {
-    let s = Stroke::new(1.5, col);
-    p.line_segment([c + vec2(-6.0, -4.0), c + vec2(6.0, -4.0)], s);
-    poly(p, c, &[(-2.0, -4.0), (-2.0, -6.0), (2.0, -6.0), (2.0, -4.0)], false, s);
-    poly(p, c, &[(-4.5, -4.0), (-3.6, 6.0), (3.6, 6.0), (4.5, -4.0)], false, s);
-    p.line_segment([c + vec2(-1.2, -1.5), c + vec2(-1.0, 3.5)], s);
-    p.line_segment([c + vec2(1.2, -1.5), c + vec2(1.0, 3.5)], s);
+    icons::draw(p, c, col, icons::TRASH_2);
 }
 
 pub fn icon_external(p: &Painter, c: Pos2, col: Color32) {
-    let s = Stroke::new(1.5, col);
-    poly(p, c, &[(-0.5, -5.5), (-5.5, -5.5), (-5.5, 5.5), (5.5, 5.5), (5.5, 0.5)], false, s);
-    p.line_segment([c + vec2(-1.0, 1.0), c + vec2(5.5, -5.5)], s);
-    poly(p, c, &[(1.0, -5.5), (5.5, -5.5), (5.5, -1.0)], false, s);
+    icons::draw(p, c, col, icons::EXTERNAL_LINK);
 }
 
 pub fn icon_sort(p: &Painter, c: Pos2, col: Color32) {
-    let s = Stroke::new(1.5, col);
-    p.line_segment([c + vec2(-6.0, -4.0), c + vec2(6.0, -4.0)], s);
-    p.line_segment([c + vec2(-6.0, 0.0), c + vec2(3.0, 0.0)], s);
-    p.line_segment([c + vec2(-6.0, 4.0), c + vec2(0.0, 4.0)], s);
+    icons::draw(p, c, col, icons::ARROW_UP_DOWN);
 }
 
 pub fn icon_chevron(p: &Painter, c: Pos2, col: Color32) {
-    poly(p, c, &[(-3.5, -1.5), (0.0, 2.0), (3.5, -1.5)], false, Stroke::new(1.5, col));
+    icons::draw(p, c, col, icons::CHEVRON_DOWN);
 }
 
-/// Chevron pointing right: a collapsed tree node.
 pub fn icon_chevron_right(p: &Painter, c: Pos2, col: Color32) {
-    poly(p, c, &[(-1.5, -3.5), (2.0, 0.0), (-1.5, 3.5)], false, Stroke::new(1.5, col));
+    icons::draw(p, c, col, icons::CHEVRON_RIGHT);
 }
 
 pub fn icon_check(p: &Painter, c: Pos2, col: Color32) {
-    poly(p, c, &[(-4.5, 0.0), (-1.5, 3.0), (4.5, -3.5)], false, Stroke::new(1.5, col));
+    icons::draw(p, c, col, icons::CHECK);
 }
 
 pub fn icon_clipboard(p: &Painter, c: Pos2, col: Color32) {
-    let s = Stroke::new(1.5, col);
-    p.rect_stroke(Rect::from_min_max(c + vec2(-5.0, -4.5), c + vec2(5.0, 6.5)), 2.0, s, StrokeKind::Middle);
-    p.rect_filled(Rect::from_min_max(c + vec2(-2.5, -6.5), c + vec2(2.5, -3.0)), 1.5, col);
+    icons::draw(p, c, col, icons::CLIPBOARD);
 }
 
 pub fn icon_close(p: &Painter, c: Pos2, col: Color32) {
-    let s = Stroke::new(1.5, col);
-    p.line_segment([c + vec2(-4.0, -4.0), c + vec2(4.0, 4.0)], s);
-    p.line_segment([c + vec2(4.0, -4.0), c + vec2(-4.0, 4.0)], s);
+    icons::draw(p, c, col, icons::X);
+}
+
+pub fn icon_arrow_up(p: &Painter, c: Pos2, col: Color32) {
+    icons::draw(p, c, col, icons::ARROW_UP);
+}
+
+pub fn icon_arrow_down(p: &Painter, c: Pos2, col: Color32) {
+    icons::draw(p, c, col, icons::ARROW_DOWN);
+}
+
+pub fn icon_move_to(p: &Painter, c: Pos2, col: Color32) {
+    icons::draw(p, c, col, icons::FOLDER_INPUT);
 }
 
 // ───────────────────────── colours ─────────────────────────
@@ -258,6 +214,74 @@ fn nav_row_impl(ui: &mut Ui, id: Id, row: NavRow, tree: Option<(f32, Option<bool
     (resp, chevron_clicked)
 }
 
+/// The user's answer in a dialog.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Answer {
+    Pending,
+    Cancel,
+    Confirm,
+}
+
+/// Frame of every modal dialog.
+pub fn modal_frame(p: &Pal) -> Frame {
+    Frame::new()
+        .fill(p.card)
+        .stroke(Stroke::new(1.0, p.line_hi))
+        .corner_radius(theme::R_WINDOW)
+        .inner_margin(Margin::same(24))
+        .shadow(theme::shadow_for(p))
+}
+
+/// "Delete?" dialog: title, free-form body, "Cancel" and a red confirm button.
+/// Esc and a click on the backdrop cancel; Enter does nothing, so nothing is deleted by accident.
+pub fn confirm_dialog(ctx: &egui::Context, p: &Pal, title: &str, confirm_label: &str, body: impl FnOnce(&mut Ui)) -> Answer {
+    let t = crate::strings::s();
+    let mut answer = Answer::Pending;
+    let modal = egui::Modal::new(Id::unique("confirm"))
+        .backdrop_color(Color32::from_black_alpha(130))
+        .frame(modal_frame(p))
+        .show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.add(egui::Label::new(RichText::new(title).font(theme::medium(20.0)).color(p.text)).truncate());
+            body(ui);
+            ui.add_space(16.0);
+            let h = theme::Btn::Primary.height();
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+            let del_r = Rect::from_min_max(pos2(row.right() - 112.0, row.top()), row.max);
+            let cancel_r = Rect::from_min_size(pos2(del_r.left() - 104.0, row.top()), vec2(96.0, h));
+            let resp = ui.interact(del_r, Id::unique("cf-del"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+            let hov = theme::fade(ui, Id::unique("cf-del-fade"), resp.hovered());
+            let toward = if p.dark { Color32::WHITE } else { Color32::BLACK };
+            let fill = mix(danger(p), toward, 0.08 * hov);
+            ui.painter().rect_filled(del_r, theme::R_CONTROL as f32, fill);
+            ui.painter().text(del_r.center(), Align2::CENTER_CENTER, confirm_label, theme::medium(14.0), on_danger(p));
+            if resp.clicked() {
+                answer = Answer::Confirm;
+            }
+            if theme::button_at(ui, cancel_r, Id::unique("cf-cancel"), t.cancel, theme::Btn::Secondary, p).clicked() {
+                answer = Answer::Cancel;
+            }
+        });
+    if answer == Answer::Pending && modal.should_close() {
+        answer = Answer::Cancel;
+    }
+    answer
+}
+
+/// Height of one menu row.
+pub const MENU_ITEM_H: f32 = 30.0;
+
+/// Sizes a menu to its longest label (icon, text, padding and room for the check mark) and tightens the rows.
+/// Call first inside the menu closure. `min`/`max` bound the width.
+pub fn fit_menu(ui: &mut Ui, labels: &[&str], min: f32, max: f32) {
+    let widest = labels.iter().map(|l| ui.painter().layout_no_wrap((*l).to_string(), theme::reg(14.0), Color32::WHITE).size().x).fold(0.0, f32::max);
+    // 8 left pad + 24 icon column + text + 28 check column.
+    let w = (widest + 8.0 + 24.0 + 28.0).clamp(min, max).ceil();
+    ui.set_width(w);
+    ui.spacing_mut().item_spacing.y = 1.0;
+}
+
 /// Dropdown / context menu item.
 pub fn menu_item(ui: &mut Ui, label: &str, icon: Option<IconFn>, checked: bool, is_danger: bool, p: &Pal) -> Response {
     menu_item_indented(ui, label, icon, checked, is_danger, 0.0, p)
@@ -265,8 +289,8 @@ pub fn menu_item(ui: &mut Ui, label: &str, icon: Option<IconFn>, checked: bool, 
 
 /// [`menu_item`] shifted right by `indent`, for the levels of a folder tree.
 pub fn menu_item_indented(ui: &mut Ui, label: &str, icon: Option<IconFn>, checked: bool, is_danger: bool, indent: f32, p: &Pal) -> Response {
-    let w = ui.available_width().max(200.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 32.0), Sense::click());
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, MENU_ITEM_H), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     let t = theme::fade(ui, resp.id.with("hover"), resp.hovered());
     let painter = ui.painter();
@@ -289,8 +313,8 @@ pub fn menu_item_indented(ui: &mut Ui, label: &str, icon: Option<IconFn>, checke
 
 /// A menu item that cannot be used: muted, with a tooltip that says why.
 pub fn menu_item_disabled(ui: &mut Ui, label: &str, icon: Option<IconFn>, tip: &str, p: &Pal) {
-    let w = ui.available_width().max(200.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, MENU_ITEM_H), Sense::hover());
     let resp = resp.on_hover_cursor(CursorIcon::NotAllowed);
     let painter = ui.painter();
     let mut x = rect.left() + 8.0;
@@ -306,13 +330,6 @@ pub fn menu_item_disabled(ui: &mut Ui, label: &str, icon: Option<IconFn>, tip: &
 pub fn menu_separator(ui: &mut Ui, p: &Pal) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
     ui.painter().hline(r.x_range().shrink(4.0), r.center().y, Stroke::new(1.0, p.line));
-}
-
-/// Caption inside a menu ("Move to").
-pub fn menu_caption(ui: &mut Ui, text: &str, p: &Pal) {
-    ui.add_space(4.0);
-    ui.label(RichText::new(text).font(theme::medium(12.0)).color(p.muted));
-    ui.add_space(4.0);
 }
 
 pub fn menu_frame(p: &Pal) -> Frame {

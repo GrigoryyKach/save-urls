@@ -12,7 +12,7 @@ use raw_window_handle::HasWindowHandle;
 use raw_window_handle::RawWindowHandle;
 
 use crate::i18n;
-use crate::kit::{self, IconFn};
+use crate::kit::{self, Answer, IconFn};
 use crate::nimvoro::{self, UpdateState, Updater};
 use crate::search::Query;
 use crate::store::{self, Added, ClickAction, DropAt, FolderId, Link, LinkId, Shared, Sort, Store};
@@ -60,6 +60,91 @@ struct Editor {
     fetch: Option<Arc<Mutex<Option<Option<String>>>>>,
 }
 
+/// What a pending "Delete?" dialog is about.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Confirm {
+    Folder(FolderId),
+    Link(LinkId),
+}
+
+/// What was deleted once the user confirmed.
+enum Deleted {
+    Folder(FolderId),
+    Link(Link),
+}
+
+/// Nothing is deleted until the answer is `Confirm`; `Cancel` closes the dialog and changes nothing.
+fn resolve_confirm(slot: &mut Option<Confirm>, st: &mut Store, answer: Answer) -> Option<Deleted> {
+    let c = (*slot)?;
+    match answer {
+        Answer::Pending => None,
+        Answer::Cancel => {
+            *slot = None;
+            None
+        }
+        Answer::Confirm => {
+            *slot = None;
+            match c {
+                Confirm::Folder(f) => {
+                    st.delete_folder(f);
+                    Some(Deleted::Folder(f))
+                }
+                Confirm::Link(l) => st.delete_link(l).map(Deleted::Link),
+            }
+        }
+    }
+}
+
+/// What the "Move to..." dialog moves.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MoveSubject {
+    Folder(FolderId),
+    Link(LinkId),
+}
+
+struct MovePicker {
+    subject: MoveSubject,
+    query: String,
+    /// First frame: focus the search field and scroll the current folder into view.
+    fresh: bool,
+}
+
+impl MovePicker {
+    fn new(subject: MoveSubject) -> Self {
+        Self { subject, query: String::new(), fresh: true }
+    }
+}
+
+/// The folder the subject is in now (`None` = top level / no folder), or `Err` if the subject is gone.
+fn move_current(st: &Store, subject: MoveSubject) -> Result<Option<FolderId>, ()> {
+    match subject {
+        MoveSubject::Folder(f) => st.folder(f).map(|f| f.parent).ok_or(()),
+        MoveSubject::Link(l) => st.link(l).map(|l| l.folder).ok_or(()),
+    }
+}
+
+/// Folders the subject may go into, in tree order, with their nesting level (0 = top level).
+/// A folder cannot go into itself, its own subfolders or deeper than the nesting limit.
+fn move_targets(st: &Store, subject: MoveSubject) -> Vec<(FolderId, usize)> {
+    st.tree(true)
+        .into_iter()
+        .filter(|(id, _)| match subject {
+            MoveSubject::Folder(f) => st.can_move(f, Some(*id)),
+            MoveSubject::Link(_) => true,
+        })
+        .map(|(id, level)| (id, level - 1))
+        .collect()
+}
+
+fn apply_move(st: &mut Store, subject: MoveSubject, target: Option<FolderId>) {
+    match subject {
+        MoveSubject::Folder(f) => {
+            st.move_folder_to(f, target, usize::MAX);
+        }
+        MoveSubject::Link(l) => st.move_link(l, target),
+    }
+}
+
 struct Toast {
     text: String,
     undo: Option<Link>,
@@ -93,14 +178,15 @@ pub struct App {
     page: Page,
     query: String,
     editor: Option<Editor>,
-    confirm_delete_folder: Option<FolderId>,
+    /// A deletion waits for the user's answer.
+    confirm: Option<Confirm>,
     rename: Option<Rename>,
     /// A folder row is being dragged to a new place in the list.
     folder_drag: Option<FolderId>,
     /// While dragging: the collapsed folder under the pointer and since when (it opens after a short hover).
     drag_hover: Option<(FolderId, f64)>,
-    /// The "Move to..." dialog is open for this folder.
-    move_to: Option<FolderId>,
+    /// The "Move to..." dialog.
+    mover: Option<MovePicker>,
     toast: Option<Toast>,
     after: Option<After>,
     cache: Option<ListCache>,
@@ -196,11 +282,11 @@ impl App {
             page: Page::All,
             query: String::new(),
             editor: None,
-            confirm_delete_folder: None,
+            confirm: None,
             rename: None,
             folder_drag: None,
             drag_hover: None,
-            move_to: None,
+            mover: None,
             toast: None,
             after: None,
             cache: None,
@@ -224,7 +310,10 @@ impl App {
                     "folder" => app.page = Page::Folder(v.parse().unwrap_or(0)),
                     "edit" => app.open_editor(&st, v.parse().ok(), None),
                     "new" => app.open_editor(&st, None, Some(v.to_string()).filter(|s| !s.is_empty())),
-                    "delete-folder" => app.confirm_delete_folder = v.parse().ok(),
+                    "delete-folder" => app.confirm = v.parse().ok().map(Confirm::Folder),
+                    "delete-link" => app.confirm = v.parse().ok().map(Confirm::Link),
+                    "move-folder" => app.mover = v.parse().ok().map(|id| MovePicker::new(MoveSubject::Folder(id))),
+                    "move-link" => app.mover = v.parse().ok().map(|id| MovePicker::new(MoveSubject::Link(id))),
                     "theme" if v == "light" => cc.egui_ctx.set_theme(egui::ThemePreference::Light),
                     "lang" => {
                         if let Some(l) = i18n::Lang::from_code(v) {
@@ -297,12 +386,6 @@ impl App {
             Added::Exists(id) => {
                 self.toast = Some(Toast { text: strings::s().already_in.into(), undo: None, edit: Some(id), at: now });
             }
-        }
-    }
-
-    fn delete_link(&mut self, st: &mut Store, id: LinkId, now: f64) {
-        if let Some(l) = st.delete_link(id) {
-            self.toast = Some(Toast { text: strings::s().deleted.replace("{t}", &win::ellipsize(&l.title, 40)), undo: Some(l), edit: None, at: now });
         }
     }
 
@@ -591,7 +674,8 @@ impl App {
                 let pos = sibs.iter().position(|c| *c == fid).unwrap_or(0);
                 let can_sub = st.can_add_child(fid);
                 resp.context_menu(|ui| {
-                    ui.set_min_width(220.0);
+                    let move_label = format!("{}\u{2026}", t.move_to);
+                    kit::fit_menu(ui, &[t.rename, t.new_subfolder, t.save_here, t.move_up, t.move_down, &move_label, t.delete_folder], 180.0, 280.0);
                     if kit::menu_item(ui, t.rename, Some(kit::icon_edit), false, false, p).clicked() {
                         self.rename = Some(Rename { id: fid, text: name.clone(), focus_pending: true });
                         ui.close();
@@ -612,21 +696,21 @@ impl App {
                         st.touch();
                         ui.close();
                     }
-                    if pos > 0 && kit::menu_item(ui, t.move_up, None, false, false, p).clicked() {
+                    if pos > 0 && kit::menu_item(ui, t.move_up, Some(kit::icon_arrow_up), false, false, p).clicked() {
                         st.move_sibling(fid, -1);
                         ui.close();
                     }
-                    if pos + 1 < sibs.len() && kit::menu_item(ui, t.move_down, None, false, false, p).clicked() {
+                    if pos + 1 < sibs.len() && kit::menu_item(ui, t.move_down, Some(kit::icon_arrow_down), false, false, p).clicked() {
                         st.move_sibling(fid, 1);
                         ui.close();
                     }
-                    if kit::menu_item(ui, &format!("{}\u{2026}", t.move_to), None, false, false, p).clicked() {
-                        self.move_to = Some(fid);
+                    if kit::menu_item(ui, &move_label, Some(kit::icon_move_to), false, false, p).clicked() {
+                        self.mover = Some(MovePicker::new(MoveSubject::Folder(fid)));
                         ui.close();
                     }
                     kit::menu_separator(ui, p);
                     if kit::menu_item(ui, t.delete_folder, Some(kit::icon_trash), false, true, p).clicked() {
-                        self.confirm_delete_folder = Some(fid);
+                        self.confirm = Some(Confirm::Folder(fid));
                         ui.close();
                     }
                 });
@@ -728,6 +812,7 @@ impl App {
             let sort = st.lib.settings.sort;
             let resp = kit::dropdown_button(ui, sort.label(), Some(kit::icon_sort), sort_w, Id::unique("sort"), p);
             Popup::menu(&resp).frame(kit::menu_frame(p)).width(sort_w).show(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
                 for s in Sort::ALL {
                     if kit::menu_item(ui, s.label(), None, s == sort, false, p).clicked() {
                         st.lib.settings.sort = s;
@@ -745,8 +830,7 @@ impl App {
         }
 
         let q = Query::new(&self.query);
-        let folders = st.folder_list();
-        let mut action: Option<(LinkId, &'static str, Option<Option<FolderId>>)> = None;
+        let mut action: Option<(LinkId, &'static str)> = None;
         ScrollArea::vertical().id_salt(("links", self.page_key())).auto_shrink([false; 2]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             ui.set_width(ui.available_width() - 8.0);
@@ -758,13 +842,13 @@ impl App {
                     Page::Folder(f) => link.folder != Some(f),
                     _ => false,
                 };
-                if let Some(a) = link_card(ui, link, &q, show_folder, st.folder_name(link.folder), &folders, p) {
-                    action = Some((*id, a.0, a.1));
+                if let Some(a) = link_card(ui, link, &q, show_folder, st.folder_name(link.folder), p) {
+                    action = Some((*id, a));
                 }
             }
             ui.add_space(8.0);
         });
-        if let Some((id, act, folder)) = action {
+        if let Some((id, act)) = action {
             match act {
                 "open" => {
                     if let Some(l) = st.link(id) {
@@ -778,12 +862,8 @@ impl App {
                     }
                 }
                 "edit" => self.open_editor(st, Some(id), None),
-                "delete" => self.delete_link(st, id, now),
-                "move" => {
-                    if let Some(f) = folder {
-                        st.move_link(id, f);
-                    }
-                }
+                "delete" => self.confirm = Some(Confirm::Link(id)),
+                "move-to" => self.mover = Some(MovePicker::new(MoveSubject::Link(id))),
                 _ => {}
             }
         }
@@ -897,18 +977,21 @@ impl App {
                     let resp = kit::dropdown_button(ui, &label, Some(kit::icon_folder), 240.0, Id::unique("default-folder"), p);
                     let folders = st.folder_list();
                     Popup::menu(&resp).frame(kit::menu_frame(p)).width(240.0).show(|ui| {
-                        if kit::menu_item(ui, t.no_folder, Some(kit::icon_inbox), cur.is_none(), false, p).clicked() {
-                            st.lib.settings.default_folder = None;
-                            changed = true;
-                            ui.close();
-                        }
-                        for (id, name) in &folders {
-                            if kit::menu_item(ui, name, Some(kit::icon_folder), cur == Some(*id), false, p).clicked() {
-                                st.lib.settings.default_folder = Some(*id);
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ScrollArea::vertical().id_salt("default-folder-list").max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+                            if kit::menu_item(ui, t.no_folder, Some(kit::icon_inbox), cur.is_none(), false, p).clicked() {
+                                st.lib.settings.default_folder = None;
                                 changed = true;
                                 ui.close();
                             }
-                        }
+                            for (id, name) in &folders {
+                                if kit::menu_item(ui, name, Some(kit::icon_folder), cur == Some(*id), false, p).clicked() {
+                                    st.lib.settings.default_folder = Some(*id);
+                                    changed = true;
+                                    ui.close();
+                                }
+                            }
+                        });
                     });
                 });
             });
@@ -999,7 +1082,7 @@ impl App {
 
     // ───────────────────────── overlays ─────────────────────────
 
-    fn editor_modal(&mut self, ctx: &egui::Context, st: &mut Store, p: &Pal, now: f64) {
+    fn editor_modal(&mut self, ctx: &egui::Context, st: &mut Store, p: &Pal) {
         let t = strings::s();
         let Some(ed) = self.editor.as_mut() else { return };
         // Result of "Get from site".
@@ -1102,16 +1185,19 @@ impl App {
                 theme::section(ui, t.folder, p);
                 let resp = kit::dropdown_button(ui, &folder_label, Some(if ed.folder.is_some() { kit::icon_folder } else { kit::icon_inbox }), ui.available_width(), Id::unique("ed-folder"), p);
                 Popup::menu(&resp).frame(kit::menu_frame(p)).width(resp.rect.width()).show(|ui| {
-                    if kit::menu_item(ui, t.no_folder, Some(kit::icon_inbox), ed.folder.is_none(), false, p).clicked() {
-                        ed.folder = None;
-                        ui.close();
-                    }
-                    for (id, name) in &folders {
-                        if kit::menu_item(ui, name, Some(kit::icon_folder), ed.folder == Some(*id), false, p).clicked() {
-                            ed.folder = Some(*id);
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ScrollArea::vertical().id_salt("ed-folder-list").max_height(240.0).auto_shrink([false, true]).show(ui, |ui| {
+                        if kit::menu_item(ui, t.no_folder, Some(kit::icon_inbox), ed.folder.is_none(), false, p).clicked() {
+                            ed.folder = None;
                             ui.close();
                         }
-                    }
+                        for (id, name) in &folders {
+                            if kit::menu_item(ui, name, Some(kit::icon_folder), ed.folder == Some(*id), false, p).clicked() {
+                                ed.folder = Some(*id);
+                                ui.close();
+                            }
+                        }
+                    });
                 });
 
                 if let Some(err) = &ed.error {
@@ -1149,11 +1235,14 @@ impl App {
         if modal.should_close() {
             close = true;
         }
+        // While the "Delete?" dialog is on top, the editor ignores keys and clicks; nothing is lost if it is cancelled.
+        if self.confirm.is_some() {
+            return;
+        }
 
         if delete {
             if let Some(id) = ed.id {
-                self.editor = None;
-                self.delete_link(st, id, now);
+                self.confirm = Some(Confirm::Link(id));
             }
             return;
         }
@@ -1214,112 +1303,120 @@ impl App {
         }
     }
 
-    fn confirm_modal(&mut self, ctx: &egui::Context, st: &mut Store, p: &Pal) {
+    /// "Delete?" for a folder or a link: the same dialog, different wording.
+    fn confirm_modal(&mut self, ctx: &egui::Context, st: &mut Store, p: &Pal, now: f64) {
         let t = strings::s();
-        let Some(fid) = self.confirm_delete_folder else { return };
-        let Some(name) = st.folder(fid).map(|f| f.name.clone()) else {
-            self.confirm_delete_folder = None;
-            return;
-        };
-        let n = st.count_deep(fid);
-        let subs = st.subtree(fid).len() - 1;
-        let mut close = false;
-        let mut confirm = false;
-        let modal = egui::Modal::new(Id::unique("confirm"))
-            .backdrop_color(Color32::from_black_alpha(130))
-            .frame(
-                Frame::new()
-                    .fill(p.card)
-                    .stroke(Stroke::new(1.0, p.line_hi))
-                    .corner_radius(theme::R_WINDOW)
-                    .inner_margin(Margin::same(24))
-                    .shadow(theme::shadow_for(p)),
-            )
-            .show(ctx, |ui| {
-                ui.set_width(400.0);
-                ui.spacing_mut().item_spacing.y = 8.0;
-                ui.label(RichText::new(t.delete_folder_q.replace("{name}", &name)).font(theme::medium(20.0)).color(p.text));
-                if subs > 0 {
-                    theme::hint(ui, &t.subfolders_deleted.replace("{subs}", &pl(subs, &t.folders_pl)), p);
-                }
-                if n > 0 {
-                    theme::hint(ui, &t.links_move_out.replace("{links}", &pl(n, &t.links)), p);
-                } else if subs == 0 {
-                    theme::hint(ui, t.folder_is_empty, p);
-                }
-                ui.add_space(16.0);
-                let h = Btn::Primary.height();
-                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
-                let del_r = Rect::from_min_max(pos2(row.right() - 112.0, row.top()), row.max);
-                let cancel_r = Rect::from_min_size(pos2(del_r.left() - 104.0, row.top()), vec2(96.0, h));
-                let resp = ui.interact(del_r, Id::unique("cf-del"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-                let hov = theme::fade(ui, Id::unique("cf-del-fade"), resp.hovered());
-                let toward = if p.dark { Color32::WHITE } else { Color32::BLACK };
-                let fill = theme::mix(kit::danger(p), toward, 0.08 * hov);
-                ui.painter().rect_filled(del_r, theme::R_CONTROL as f32, fill);
-                ui.painter().text(del_r.center(), Align2::CENTER_CENTER, t.delete, theme::medium(14.0), kit::on_danger(p));
-                if resp.clicked() {
-                    confirm = true;
-                }
-                if theme::button_at(ui, cancel_r, Id::unique("cf-cancel"), t.cancel, Btn::Secondary, p).clicked() {
-                    close = true;
-                }
-            });
-        if modal.should_close() {
-            close = true;
-        }
-        if confirm {
-            st.delete_folder(fid);
-            if self.page == Page::Folder(fid) {
-                self.page = Page::All;
+        let Some(c) = self.confirm else { return };
+        let answer = match c {
+            Confirm::Folder(fid) => {
+                let Some(name) = st.folder(fid).map(|f| f.name.clone()) else {
+                    self.confirm = None;
+                    return;
+                };
+                let n = st.count_deep(fid);
+                let subs = st.subtree(fid).len() - 1;
+                kit::confirm_dialog(ctx, p, &t.delete_folder_q.replace("{name}", &name), t.delete, |ui| {
+                    if subs > 0 {
+                        theme::hint(ui, &t.subfolders_deleted.replace("{subs}", &pl(subs, &t.folders_pl)), p);
+                    }
+                    if n > 0 {
+                        theme::hint(ui, &t.links_move_out.replace("{links}", &pl(n, &t.links)), p);
+                    } else if subs == 0 {
+                        theme::hint(ui, t.folder_is_empty, p);
+                    }
+                })
             }
-            close = true;
-        }
-        if close {
-            self.confirm_delete_folder = None;
+            Confirm::Link(id) => {
+                let Some((title, url)) = st.link(id).map(|l| (l.title.clone(), urlx::pretty(&l.url))) else {
+                    self.confirm = None;
+                    return;
+                };
+                kit::confirm_dialog(ctx, p, t.delete_link_q, t.delete, |ui| {
+                    ui.add(egui::Label::new(RichText::new(title).font(theme::medium(14.0)).color(p.text)).truncate());
+                    ui.add(egui::Label::new(RichText::new(url).font(theme::mono(12.0)).color(p.muted)).truncate());
+                })
+            }
+        };
+        match resolve_confirm(&mut self.confirm, st, answer) {
+            Some(Deleted::Folder(fid)) => {
+                if self.page == Page::Folder(fid) {
+                    self.page = Page::All;
+                }
+            }
+            Some(Deleted::Link(l)) => {
+                // Deleted from the editor: it closes with the link.
+                if self.editor.as_ref().is_some_and(|e| e.id == Some(l.id)) {
+                    self.editor = None;
+                }
+                self.toast = Some(Toast { text: t.deleted.replace("{t}", &win::ellipsize(&l.title, 40)), undo: Some(l), edit: None, at: now });
+            }
+            None => {}
         }
     }
 
-    /// "Move to...": pick a new parent for a folder, or the top level.
+    /// "Move to...": pick a new parent for a folder, or a folder for a link.
     fn move_modal(&mut self, ctx: &egui::Context, st: &mut Store, p: &Pal) {
         let t = strings::s();
-        let Some(fid) = self.move_to else { return };
-        let Some((name, cur)) = st.folder(fid).map(|f| (f.name.clone(), f.parent)) else {
-            self.move_to = None;
+        let Some(mv) = self.mover.as_mut() else { return };
+        let subject = mv.subject;
+        let Ok(cur) = move_current(st, subject) else {
+            self.mover = None;
             return;
         };
-        // Valid targets only: not itself, not its own subfolders, and nothing that would push the subtree below level 5.
-        let targets: Vec<(FolderId, String, usize)> = st
-            .tree(true)
-            .into_iter()
-            .filter(|(id, _)| st.can_move(fid, Some(*id)))
-            .map(|(id, level)| (id, st.folder_name(Some(id)), level - 1))
-            .collect();
+        let name = match subject {
+            MoveSubject::Folder(f) => st.folder_name(Some(f)),
+            MoveSubject::Link(l) => st.link(l).map(|l| l.title.clone()).unwrap_or_default(),
+        };
+        let top_label = match subject {
+            MoveSubject::Folder(_) => t.top_level,
+            MoveSubject::Link(_) => t.no_folder,
+        };
+        let targets = move_targets(st, subject);
+        let searchable = targets.len() > 8;
+        let q = mv.query.trim().to_lowercase();
+        let searching = searchable && !q.is_empty();
+        // Room: the window minus margins, title, search field and the button row, so the whole dialog fits.
+        let list_h = (ctx.content_rect().height() - 40.0 - 48.0 - 36.0 - 16.0 - 44.0 - if searchable { 44.0 } else { 0.0 } - 16.0).clamp(120.0, 320.0);
         let mut pick: Option<Option<FolderId>> = None;
         let mut close = false;
+        let fresh = mv.fresh;
+        let search_id = Id::unique("mv-search");
+        if fresh && searchable {
+            ctx.memory_mut(|m| m.request_focus(search_id));
+        }
         let modal = egui::Modal::new(Id::unique("move-folder"))
             .backdrop_color(Color32::from_black_alpha(130))
-            .frame(
-                Frame::new()
-                    .fill(p.card)
-                    .stroke(Stroke::new(1.0, p.line_hi))
-                    .corner_radius(theme::R_WINDOW)
-                    .inner_margin(Margin::same(24))
-                    .shadow(theme::shadow_for(p)),
-            )
+            .frame(kit::modal_frame(p))
             .show(ctx, |ui| {
                 ui.set_width(360.0);
                 ui.spacing_mut().item_spacing.y = 8.0;
-                ui.label(RichText::new(t.move_folder_to.replace("{name}", &win::ellipsize(&name, 28))).font(theme::medium(20.0)).color(p.text));
+                ui.add(egui::Label::new(RichText::new(t.move_folder_to.replace("{name}", &win::ellipsize(&name, 28))).font(theme::medium(20.0)).color(p.text)).truncate());
+                if searchable {
+                    kit::text_field(ui, &mut mv.query, t.find_folder_ph, Some(kit::icon_search), search_id, p);
+                }
                 ui.add_space(4.0);
-                ScrollArea::vertical().id_salt("move-targets").max_height(280.0).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    if kit::menu_item_indented(ui, t.top_level, Some(kit::icon_inbox), cur.is_none(), false, 0.0, p).clicked() {
-                        pick = Some(None);
+                ScrollArea::vertical().id_salt("move-targets").max_height(list_h).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    if !searching || top_label.to_lowercase().contains(&q) {
+                        let r = kit::menu_item_indented(ui, top_label, Some(kit::icon_inbox), cur.is_none(), false, 0.0, p);
+                        if r.clicked() {
+                            pick = Some(None);
+                        }
+                        if fresh && cur.is_none() {
+                            r.scroll_to_me(Some(egui::Align::Center));
+                        }
                     }
-                    for (id, label, level) in &targets {
-                        if kit::menu_item_indented(ui, label, Some(kit::icon_folder), cur == Some(*id), false, *level as f32 * kit::TREE_STEP, p).clicked() {
+                    for (id, level) in &targets {
+                        let (label, indent) = if searching { (st.folder_path(*id), 0.0) } else { (st.folder_name(Some(*id)), *level as f32 * kit::TREE_STEP) };
+                        if searching && !label.to_lowercase().contains(&q) {
+                            continue;
+                        }
+                        let r = kit::menu_item_indented(ui, &label, Some(kit::icon_folder), cur == Some(*id), false, indent, p);
+                        if r.clicked() {
                             pick = Some(Some(*id));
+                        }
+                        if fresh && cur == Some(*id) {
+                            r.scroll_to_me(Some(egui::Align::Center));
                         }
                     }
                 });
@@ -1331,15 +1428,16 @@ impl App {
                     close = true;
                 }
             });
+        mv.fresh = false;
         if modal.should_close() {
             close = true;
         }
         if let Some(target) = pick {
-            st.move_folder_to(fid, target, usize::MAX);
+            apply_move(st, subject, target);
             close = true;
         }
         if close {
-            self.move_to = None;
+            self.mover = None;
         }
     }
 
@@ -1400,7 +1498,7 @@ impl App {
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context, st: &mut Store, now: f64) {
-        if self.editor.is_some() || self.confirm_delete_folder.is_some() || self.move_to.is_some() {
+        if self.editor.is_some() || self.confirm.is_some() || self.mover.is_some() {
             return;
         }
         let typing = ctx.memory(|m| m.focused().is_some());
@@ -1490,23 +1588,22 @@ impl App {
             painter.galley(r.min + vec2(12.0, 8.0), g, p.text);
         }
 
-        self.editor_modal(&ctx, st, p, now);
-        self.confirm_modal(&ctx, st, p);
+        self.editor_modal(&ctx, st, p);
+        self.confirm_modal(&ctx, st, p, now);
         self.move_modal(&ctx, st, p);
         self.toast(&ctx, st, p, now);
     }
 }
 
-/// Link card. Returns the action: open / copy / edit / delete / move.
+/// Link card. Returns the action: open / copy / edit / delete / move-to.
 fn link_card(
     ui: &mut Ui,
     l: &Link,
     q: &Query,
     show_folder: bool,
     folder_name: String,
-    folders: &[(FolderId, String)],
     p: &Pal,
-) -> Option<(&'static str, Option<Option<FolderId>>)> {
+) -> Option<&'static str> {
     let t = strings::s();
     let w = ui.available_width();
     let pad = 16.0;
@@ -1572,7 +1669,7 @@ fn link_card(
         for (icon, tip, act, danger) in buttons {
             let r = Rect::from_min_size(pos2(x, y), vec2(size, size));
             if kit::icon_button(ui, r, id.with(act), icon, tip, danger, p).clicked() {
-                out = Some((act, None));
+                out = Some(act);
             }
             x -= size + 4.0;
         }
@@ -1587,38 +1684,31 @@ fn link_card(
     }
 
     if out.is_none() && resp.clicked() {
-        out = Some(("open", None));
+        out = Some("open");
     }
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     resp.context_menu(|ui| {
-        ui.set_min_width(230.0);
+        let move_label = format!("{}\u{2026}", t.move_to);
+        kit::fit_menu(ui, &[t.open_browser, t.copy_link, t.edit_menu, &move_label, t.delete], 180.0, 280.0);
         if kit::menu_item(ui, t.open_browser, Some(kit::icon_external), false, false, p).clicked() {
-            out = Some(("open", None));
+            out = Some("open");
             ui.close();
         }
         if kit::menu_item(ui, t.copy_link, Some(kit::icon_copy), false, false, p).clicked() {
-            out = Some(("copy", None));
+            out = Some("copy");
             ui.close();
         }
         if kit::menu_item(ui, t.edit_menu, Some(kit::icon_edit), false, false, p).clicked() {
-            out = Some(("edit", None));
+            out = Some("edit");
             ui.close();
         }
-        kit::menu_separator(ui, p);
-        kit::menu_caption(ui, t.move_to, p);
-        if kit::menu_item(ui, t.no_folder, Some(kit::icon_inbox), l.folder.is_none(), false, p).clicked() {
-            out = Some(("move", Some(None)));
+        if kit::menu_item(ui, &move_label, Some(kit::icon_move_to), false, false, p).clicked() {
+            out = Some("move-to");
             ui.close();
-        }
-        for (fid, name) in folders {
-            if kit::menu_item(ui, name, Some(kit::icon_folder), l.folder == Some(*fid), false, p).clicked() {
-                out = Some(("move", Some(Some(*fid))));
-                ui.close();
-            }
         }
         kit::menu_separator(ui, p);
         if kit::menu_item(ui, t.delete, Some(kit::icon_trash), false, true, p).clicked() {
-            out = Some(("delete", None));
+            out = Some("delete");
             ui.close();
         }
     });
@@ -1739,5 +1829,60 @@ mod tests {
         theme::set_accent(ACCENT);
         let problems = theme::accent_problems();
         assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    fn store_with_link() -> (Store, LinkId, FolderId) {
+        let mut st = Store::load_from(None);
+        let f = st.add_folder("Work");
+        let Added::New(l) = st.add_url("https://example.com/a", None) else { panic!() };
+        (st, l, f)
+    }
+
+    #[test]
+    fn link_stays_until_delete_is_confirmed() {
+        let (mut st, l, _) = store_with_link();
+        let mut slot = Some(Confirm::Link(l));
+        assert!(resolve_confirm(&mut slot, &mut st, Answer::Pending).is_none());
+        assert!(st.link(l).is_some() && slot.is_some());
+        assert!(resolve_confirm(&mut slot, &mut st, Answer::Cancel).is_none());
+        assert!(st.link(l).is_some() && slot.is_none());
+        let mut slot = Some(Confirm::Link(l));
+        assert!(matches!(resolve_confirm(&mut slot, &mut st, Answer::Confirm), Some(Deleted::Link(_))));
+        assert!(st.link(l).is_none() && slot.is_none());
+    }
+
+    #[test]
+    fn folder_stays_until_delete_is_confirmed() {
+        let (mut st, _, f) = store_with_link();
+        let mut slot = Some(Confirm::Folder(f));
+        resolve_confirm(&mut slot, &mut st, Answer::Cancel);
+        assert!(st.folder(f).is_some());
+        let mut slot = Some(Confirm::Folder(f));
+        assert!(matches!(resolve_confirm(&mut slot, &mut st, Answer::Confirm), Some(Deleted::Folder(_))));
+        assert!(st.folder(f).is_none());
+    }
+
+    #[test]
+    fn link_moves_into_a_folder_and_out_again() {
+        let (mut st, l, f) = store_with_link();
+        let subject = MoveSubject::Link(l);
+        assert_eq!(move_current(&st, subject), Ok(None));
+        apply_move(&mut st, subject, Some(f));
+        assert_eq!(move_current(&st, subject), Ok(Some(f)));
+        apply_move(&mut st, subject, None);
+        assert_eq!(move_current(&st, subject), Ok(None));
+    }
+
+    #[test]
+    fn move_targets_for_links_list_every_folder_and_for_folders_only_valid_ones() {
+        let (mut st, l, f) = store_with_link();
+        let sub = st.add_folder_in("Sub", Some(f)).unwrap();
+        let other = st.add_folder("Other");
+        let all: Vec<_> = move_targets(&st, MoveSubject::Link(l)).into_iter().map(|(id, lv)| (id, lv)).collect();
+        assert_eq!(all, vec![(f, 0), (sub, 1), (other, 0)]);
+        let for_folder: Vec<_> = move_targets(&st, MoveSubject::Folder(f)).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(for_folder, vec![other]);
+        // Cancel path: nothing applied, nothing changed.
+        assert_eq!(move_current(&st, MoveSubject::Link(l)), Ok(None));
     }
 }

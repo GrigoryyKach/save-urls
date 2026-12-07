@@ -133,6 +133,8 @@ pub struct S {
 
     // Folder deletion
     pub delete_folder_q: &'static str,
+    pub delete_link_q: &'static str,
+    pub find_folder_ph: &'static str,
     pub folder_is_empty: &'static str,
     pub links_move_out: &'static str,
     pub subfolders_deleted: &'static str,
@@ -271,6 +273,8 @@ const EN: S = S {
     err_duplicate: "This link already exists: \"{t}\"",
 
     delete_folder_q: "Delete folder \"{name}\"?",
+    delete_link_q: "Delete link?",
+    find_folder_ph: "Find a folder",
     folder_is_empty: "The folder is empty",
     links_move_out: "{links} will stay in the library and move to \"No folder\"",
     subfolders_deleted: "{subs} inside will be deleted too",
@@ -407,6 +411,8 @@ const RU: S = S {
     err_duplicate: "Такая ссылка уже есть: «{t}»",
 
     delete_folder_q: "Удалить папку «{name}»?",
+    delete_link_q: "Удалить ссылку?",
+    find_folder_ph: "Найти папку",
     folder_is_empty: "Папка пустая",
     links_move_out: "{links} останутся в библиотеке и переместятся в «Без папки»",
     subfolders_deleted: "Вложенные папки ({subs}) тоже будут удалены",
@@ -543,6 +549,8 @@ const UK: S = S {
     err_duplicate: "Таке посилання вже є: «{t}»",
 
     delete_folder_q: "Видалити теку «{name}»?",
+    delete_link_q: "Видалити посилання?",
+    find_folder_ph: "Знайти теку",
     folder_is_empty: "Тека порожня",
     links_move_out: "{links} залишаться в бібліотеці й перемістяться до «Без теки»",
     subfolders_deleted: "Вкладені теки ({subs}) також буде видалено",
