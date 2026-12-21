@@ -30,6 +30,7 @@ pub fn ellipsize(s: &str, max: usize) -> String {
 // ───────────────────────── window and tray hand-off ─────────────────────────
 
 pub enum Event {
+    Draft(String, Option<store::FolderId>),
     /// Show the window.
     Show,
     /// Show the window and open a link for editing (not raised on Linux: notifications have no click callback).
@@ -188,6 +189,7 @@ fn clipboard_text() -> Option<String> {
 
 /// There are no clipboard change events for ordinary apps on X11 and Wayland, so the clipboard is polled.
 fn clipboard_loop() {
+    let mut initial = true;
     let mut clip = arboard::Clipboard::new().ok();
     loop {
         if clip.is_none() {
@@ -204,6 +206,8 @@ fn clipboard_loop() {
         if changed {
             h.ctx.request_repaint();
         }
+        if changed && !initial { crate::offer::changed(h); }
+        initial = false;
         std::thread::sleep(Duration::from_millis(700));
     }
 }

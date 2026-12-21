@@ -79,6 +79,8 @@ pub struct Settings {
     pub fetch_titles: bool,
     /// Windows notification after saving from the tray.
     pub notify: bool,
+    /// Offer to save new URLs copied while the app is running.
+    pub offer_save: bool,
     /// Global hotkey Ctrl+Alt+S.
     pub hotkey: bool,
     /// What a left click on the tray icon does.
@@ -97,7 +99,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { sort: Sort::Newest, fetch_titles: true, notify: true, hotkey: true, click: ClickAction::Save, default_folder: None, tray_hint_shown: false, check_updates: true, language: None, theme: ThemeMode::System }
+        Self { sort: Sort::Newest, fetch_titles: true, notify: true, offer_save: true, hotkey: true, click: ClickAction::Save, default_folder: None, tray_hint_shown: false, check_updates: true, language: None, theme: ThemeMode::System }
     }
 }
 

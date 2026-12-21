@@ -24,7 +24,7 @@ use crate::urlx;
 use crate::win::{self, Event, Hub};
 
 /// Save URLs' accent: the gold of the folder in its icon. Light is the darker shade, so it keeps 4.5:1 on the sidebar.
-const ACCENT: theme::Accent = theme::Accent::new(0xe0a82e, 0x946500, 0x141415, 0xffffff);
+pub(crate) const ACCENT: theme::Accent = theme::Accent::new(0xe0a82e, 0x946500, 0x141415, 0xffffff);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
@@ -178,6 +178,7 @@ pub struct App {
     page: Page,
     query: String,
     editor: Option<Editor>,
+    drafts: std::collections::VecDeque<(String, Option<store::FolderId>)>,
     /// A deletion waits for the user's answer.
     confirm: Option<Confirm>,
     rename: Option<Rename>,
@@ -282,6 +283,7 @@ impl App {
             page: Page::All,
             query: String::new(),
             editor: None,
+            drafts: Default::default(),
             confirm: None,
             rename: None,
             folder_drag: None,
@@ -948,6 +950,8 @@ impl App {
                 if hk && !win::HOTKEY_OK.load(std::sync::atomic::Ordering::SeqCst) {
                     ui.label(RichText::new(t.hotkey_busy).font(theme::reg(12.0)).color(kit::danger(p)));
                 }
+                theme::divider(ui, p);
+                changed |= crate::offer::settings(ui, p, &mut st.lib.settings.offer_save);
                 theme::divider(ui, p);
                 let mut n = st.lib.settings.notify;
                 if kit::switch_row(ui, p, t.notify_title, t.notify_hint, &mut n) {
@@ -1769,7 +1773,9 @@ impl eframe::App for App {
         for e in events {
             self.background_start = false;
             self.show_window(ctx);
-            if let Event::Edit(id) = e {
+            if let Event::Draft(url, folder) = e {
+                self.drafts.push_back((url, folder));
+            } else if let Event::Edit(id) = e {
                 let st = self.store.clone();
                 let st = st.lock().unwrap();
                 self.toast = None;
@@ -1777,6 +1783,20 @@ impl eframe::App for App {
             }
         }
 
+        // Never overwrite an unfinished edit when a second offer is accepted.
+        if self.editor.is_none() && self.confirm.is_none() && !self.drafts.is_empty() {
+            let store = self.store.clone();
+            let st = store.lock().unwrap();
+            while let Some((url, folder)) = self.drafts.pop_front() {
+                if st.find_url(&url).is_some() { continue; }
+                self.toast = None;
+                self.open_editor(&st, None, Some(url));
+                if let Some(editor) = &mut self.editor {
+                    editor.folder = folder.filter(|id| st.folder(*id).is_some());
+                }
+                break;
+            }
+        }
         let mut st = self.store.lock().unwrap();
         st.flush_if_due();
         if st.is_dirty() {
