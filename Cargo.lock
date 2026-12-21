@@ -3020,10 +3020,11 @@ dependencies = [
 
 [[package]]
 name = "save_urls"
-version = "1.8.0"
+version = "1.8.2"
 dependencies = [
  "arboard",
  "dirs",
+ "dispatch2",
  "eframe",
  "global-hotkey",
  "gtk",
@@ -3035,6 +3036,7 @@ dependencies = [
  "serde_json",
  "tray-icon",
  "windows-sys 0.61.2",
+ "winit",
 ]
 
 [[package]]

@@ -485,7 +485,7 @@ fn download(a: &Asset, to: &Path, shared: &Shared, allow_http: bool) -> Result<(
 
 /// Everything up to and including the swap. Returns the path to relaunch.
 pub fn install(id: &str, release: &Release, shared: &Shared, dir: &Path, exe: &Path, allow_http: bool) -> Result<(), UpdateError> {
-    let asset = pick_asset(release, cfg!(windows)).ok_or(UpdateError::NoAsset)?;
+    let asset = (if cfg!(target_os="macos") { None } else { pick_asset(release, cfg!(windows)) }).ok_or(UpdateError::NoAsset)?;
     if asset.digest.is_none() {
         return Err(UpdateError::NoDigest);
     }

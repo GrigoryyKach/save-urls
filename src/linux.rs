@@ -175,10 +175,15 @@ pub fn spawn_tray(hub: Arc<Hub>) {
         std::thread::Builder::new().name("ipc".into()).spawn(move || ipc_loop(l)).expect("ipc thread");
     }
     std::thread::Builder::new().name("clipboard".into()).spawn(clipboard_loop).expect("clipboard thread");
+    #[cfg(target_os = "macos")]
+    tray_main();
+    #[cfg(not(target_os = "macos"))]
+    {
     let (tx, rx) = std::sync::mpsc::channel();
     let _ = HOTKEY_TX.set(Mutex::new(tx));
     std::thread::Builder::new().name("hotkey".into()).spawn(move || hotkey_loop(rx)).expect("hotkey thread");
     std::thread::Builder::new().name("tray".into()).spawn(tray_main).expect("tray thread");
+    }
 }
 
 // ───────────────────────── clipboard ─────────────────────────
@@ -290,12 +295,14 @@ pub fn notify(title: &str, text: &str) {
 
 // ───────────────────────── hotkey ─────────────────────────
 
+#[cfg(not(target_os = "macos"))]
 fn is_wayland() -> bool {
     std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland")) || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
 }
 
 /// Ctrl+Alt+S through `global-hotkey` on X11. Wayland has no global hotkeys: the flag is cleared, the settings page
 /// reports the shortcut as unavailable and the README explains `--save-clipboard`.
+#[cfg(not(target_os = "macos"))]
 fn hotkey_loop(rx: std::sync::mpsc::Receiver<()>) {
     use global_hotkey::hotkey::{Code, HotKey, Modifiers};
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -395,6 +402,7 @@ fn build_menu(s: &MenuState) -> Option<Menu> {
 }
 
 /// Is a StatusNotifier host running? Without one the icon would be invisible.
+#[cfg(not(target_os = "macos"))]
 fn tray_host_present() -> bool {
     let out = Command::new("gdbus")
         .args([
@@ -419,6 +427,7 @@ fn tray_host_present() -> bool {
 }
 
 fn tray_main() {
+    #[cfg(not(target_os = "macos"))]
     if gtk::init().is_err() {
         return;
     }
@@ -426,7 +435,8 @@ fn tray_main() {
     let Ok(icon) = Icon::from_rgba(data.rgba, data.width, data.height) else { return };
     let mut state = menu_state();
     let Some(menu) = build_menu(&state) else { return };
-    let Ok(tray) = TrayIconBuilder::new().with_icon(icon).with_tooltip(crate::strings::s().tip_idle).with_menu(Box::new(menu)).build() else { return };
+    let Ok(tray) = TrayIconBuilder::new().with_menu_on_left_click(!cfg!(target_os = "macos")).with_icon(icon).with_tooltip(crate::strings::s().tip_idle).with_menu(Box::new(menu)).build() else { return };
+    #[cfg(not(target_os = "macos"))]
     TRAY_OK.store(tray_host_present(), Ordering::SeqCst);
 
     MenuEvent::set_event_handler(Some(|e: MenuEvent| {
@@ -461,7 +471,7 @@ fn tray_main() {
         }
     }));
 
-    gtk::glib::timeout_add_local(Duration::from_millis(1000), move || {
+    let refresh = move || {
         let now = menu_state();
         if now != state {
             if let Some(menu) = build_menu(&now) {
@@ -475,9 +485,18 @@ fn tray_main() {
             }
             state = now;
         }
-        gtk::glib::ControlFlow::Continue
-    });
-    gtk::main();
+    };
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut refresh = refresh;
+        gtk::glib::timeout_add_local(Duration::from_millis(1000), move || {
+            refresh();
+            gtk::glib::ControlFlow::Continue
+        });
+        gtk::main();
+    }
+    #[cfg(target_os = "macos")]
+    mac_start(refresh);
 }
 
 // ───────────────────────── app window ─────────────────────────
@@ -488,7 +507,7 @@ pub fn bring_to_front(_hwnd: isize) {}
 // ───────────────────────── shell ─────────────────────────
 
 fn xdg_open(arg: &str) {
-    let _ = Command::new("xdg-open").arg(arg).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    let _ = Command::new(if cfg!(target_os="macos") { "/usr/bin/open" } else { "xdg-open" }).arg(arg).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
 }
 
 /// Opens a link in the default browser. Web addresses only: no local programs.
@@ -511,11 +530,13 @@ pub fn open_folder(path: &std::path::Path) {
 
 // ───────────────────────── autostart ─────────────────────────
 
+#[cfg(not(target_os = "macos"))]
 fn autostart_file() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("autostart").join("save-urls.desktop"))
 }
 
 /// A `.desktop` `Exec` value: the path in double quotes with the reserved characters escaped.
+#[cfg(not(target_os = "macos"))]
 fn exec_quote(path: &str) -> String {
     let mut s = String::from("\"");
     for c in path.chars() {
@@ -528,6 +549,7 @@ fn exec_quote(path: &str) -> String {
     s
 }
 
+#[cfg(not(target_os = "macos"))]
 fn autostart_entry() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     Some(format!(
@@ -536,11 +558,13 @@ fn autostart_entry() -> Option<String> {
     ))
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn autostart_enabled() -> bool {
     let (Some(file), Some(entry)) = (autostart_file(), autostart_entry()) else { return false };
     std::fs::read_to_string(file).is_ok_and(|t| t.lines().any(|l| entry.lines().any(|e| e == l && e.starts_with("Exec="))))
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn set_autostart(on: bool) -> bool {
     let Some(file) = autostart_file() else { return false };
     if on {
@@ -702,6 +726,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn exec_is_quoted() {
         assert_eq!(exec_quote("/opt/my app/SaveUrls"), "\"/opt/my app/SaveUrls\"");
         assert_eq!(exec_quote("/a\"b$c"), "\"/a\\\"b\\$c\"");
@@ -723,3 +748,6 @@ mod tests {
         assert!(fetch_title("http://example.com").is_some_and(|t| t.contains("Example")));
     }
 }
+
+#[cfg(target_os = "macos")]
+include!("macos.rs");
