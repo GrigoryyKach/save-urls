@@ -41,7 +41,8 @@
   "asset": "SaveUrls-win-x64.zip",
   "platforms": [
     "windows",
-    "linux"
+    "linux",
+    "macos"
   ],
   "requirements": [
     "Windows 10/11 x64"
@@ -119,5 +120,12 @@
         "requirements": "Linux x86_64 (X11 або Wayland) з GTK 3 і libayatana-appindicator3 (значок у треї; у GNOME потрібне розширення AppIndicator), xdg-desktop-portal (діалог файлу), curl і xdg-utils. Поєднання Ctrl+Alt+S працює лише в X11: у Wayland призначте системне поєднання на команду: save-urls --save-clipboard"
       }
     }
+  },
+  "macos": {
+    "exe": "Save URLs.app",
+    "asset": "SaveUrls-macos-arm64.tar.gz",
+    "requirements": [
+      "macOS · Apple Silicon"
+    ]
   }
 }

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod offer;
 mod icons;
 mod i18n;
 mod kit;
@@ -27,6 +28,9 @@ mod win;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--clipboard-offer") {
+        return offer::run();
+    }
     selfupdate::startup("save-urls");
     // `--save-clipboard` (Linux): save the link from the clipboard, for a system shortcut on Wayland.
     #[cfg(not(windows))]

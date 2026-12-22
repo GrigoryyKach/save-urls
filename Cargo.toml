@@ -1,6 +1,6 @@
 [package]
 name = "save_urls"
-version = "1.8.0"
+version = "1.8.2"
 edition = "2024"
 description = "Save URLs: a link library that lives in the tray"
 build = "build.rs"
@@ -35,7 +35,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.37.0", default-features = false, features = ["x11", "wayland"] }
 libc = "0.2"
 gtk = "0.18"
@@ -48,3 +48,12 @@ notify-rust = "4"
 opt-level = 3
 strip = true
 lto = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+tray-icon = {version="0.26.1", default-features=false}
+global-hotkey = "0.7"
+arboard = {version="3", default-features=false}
+notify-rust = "4"
+dispatch2 = "0.3"
+winit = { version = "0.30", default-features = false }

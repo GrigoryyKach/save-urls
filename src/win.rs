@@ -77,6 +77,7 @@ pub fn ellipsize(s: &str, max: usize) -> String {
 // ───────────────────────── window and tray hand-off ─────────────────────────
 
 pub enum Event {
+    Draft(String, Option<store::FolderId>),
     /// Show the window.
     Show,
     /// Show the window and open a link for editing.
@@ -334,7 +335,7 @@ pub unsafe fn clipboard_text(owner: HWND) -> Option<String> {
     }
 }
 
-fn refresh_clip(hwnd: HWND) {
+fn refresh_clip(hwnd: HWND, copied: bool) {
     let url = unsafe { clipboard_text(hwnd) }.and_then(|t| crate::urlx::extract_url(&t));
     let h = hub();
     let changed = {
@@ -347,6 +348,7 @@ fn refresh_clip(hwnd: HWND) {
         unsafe { update_tip(hwnd) };
         h.ctx.request_repaint();
     }
+    if copied { crate::offer::changed(h); }
 }
 
 // ───────────────────────── saving from the tray ─────────────────────────
@@ -525,7 +527,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             WM_TIMER if wp == CLIP_TIMER => {
                 KillTimer(hwnd, CLIP_TIMER);
-                refresh_clip(hwnd);
+                refresh_clip(hwnd, true);
                 0
             }
             WM_HOTKEY if wp as i32 == HOTKEY_ID => {
@@ -570,7 +572,7 @@ unsafe fn tray_main() {
         }
         TRAY_HWND.store(hwnd as isize, Ordering::SeqCst);
         TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::SeqCst);
-        refresh_clip(hwnd);
+        refresh_clip(hwnd, false);
         add_icon(hwnd);
         AddClipboardFormatListener(hwnd);
         apply_hotkey(hwnd);
