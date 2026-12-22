@@ -33,8 +33,8 @@ and open it once. The app is signed ad hoc and not notarized, so macOS blocks th
 Differences on the Mac:
 
 - The icon is in the menu bar: a left click saves the link from the clipboard (or opens the library, as chosen in Settings), a right click opens the menu.
-- The global shortcut is Control+Option+S; inside the window use Command instead of Ctrl.
-- "Start with Windows" in Settings means start at login (`~/Library/LaunchAgents/local.save-urls.plist`).
+- The global shortcut is Control+Option+S; inside the window: ⌘V, ⌘N, ⌘F.
+- "Start at login" adds `~/Library/LaunchAgents/local.save-urls.plist`.
 - Clicking a notification does not open the link.
 - The library is `~/Library/Application Support/Save URLs/library.json`.
 - There is no built-in self-update: the launcher updates the app, and without it the **Update** button opens the release page.

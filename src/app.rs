@@ -951,13 +951,7 @@ impl App {
                     ui.label(RichText::new(t.hotkey_busy).font(theme::reg(12.0)).color(kit::danger(p)));
                 }
                 theme::divider(ui, p);
-                changed |= crate::offer::settings(ui, p, &mut st.lib.settings.offer_save);
-                theme::divider(ui, p);
-                let mut n = st.lib.settings.notify;
-                if kit::switch_row(ui, p, t.notify_title, t.notify_hint, &mut n) {
-                    st.lib.settings.notify = n;
-                    changed = true;
-                }
+                changed |= notice_rows(ui, p, &mut st.lib.settings);
             });
             ui.add_space(16.0);
             theme::section(ui, t.sec_new, p);
@@ -1840,9 +1834,57 @@ impl Drop for App {
     }
 }
 
+/// The two switches about what pops up: the copied-link prompt and the notification.
+fn notice_rows(ui: &mut egui::Ui, p: &Pal, settings: &mut store::Settings) -> bool {
+    let t = strings::s();
+    let offer = crate::offer::settings(ui, p, &mut settings.offer_save);
+    theme::divider(ui, p);
+    let notify = kit::switch_row(ui, p, t.notify_title, t.notify_hint, &mut settings.notify);
+    offer || notify
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Clicks down the column of switches: each click flips at most one setting, and both can be flipped.
+    #[test]
+    fn offer_and_notify_switches_are_separate() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx, Default::default());
+        let p = Pal::dark();
+        let run = |click: Option<egui::Pos2>, settings: &mut store::Settings| {
+            let mut input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))), ..Default::default() };
+            if let Some(pos) = click {
+                input.events.push(egui::Event::PointerMoved(pos));
+                for pressed in [true, false] {
+                    input.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+                }
+            }
+            let (mut right, mut changed) = (0.0, false);
+            let mut out = ctx.run_ui(input, |ui| {
+                right = ui.max_rect().right();
+                changed = notice_rows(ui, &p, settings);
+            });
+            out.textures_delta.clear();
+            (right, changed)
+        };
+        let before = store::Settings::default();
+        let (mut offer_hit, mut notify_hit) = (false, false);
+        for y in (0..200).step_by(4) {
+            let mut after = before.clone();
+            let (right, _) = run(None, &mut after);
+            let (_, changed) = run(Some(egui::pos2(right - 20.0, y as f32)), &mut after);
+            let (offer, notify) = (after.offer_save != before.offer_save, after.notify != before.notify);
+            assert!(!(offer && notify), "one click at y={y} flipped both");
+            assert_eq!(changed, offer || notify, "y={y}");
+            offer_hit |= offer;
+            notify_hit |= notify;
+        }
+        assert!(offer_hit && notify_hit, "offer {offer_hit}, notify {notify_hit}");
+        // The macOS strings use this sign: the bundled fonts must have it.
+        assert!(ctx.fonts_mut(|f| f.has_glyph(&theme::reg(13.0), '⌘')));
+    }
 
     #[test]
     fn accent_is_readable_in_both_themes() {
