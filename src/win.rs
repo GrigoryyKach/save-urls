@@ -348,7 +348,8 @@ fn refresh_clip(hwnd: HWND, copied: bool) {
         unsafe { update_tip(hwnd) };
         h.ctx.request_repaint();
     }
-    if copied { crate::offer::changed(h); }
+    // Programs that rewrite the clipboard must not bring the prompt back for the same link.
+    if copied && changed { crate::offer::changed(h); }
 }
 
 // ───────────────────────── saving from the tray ─────────────────────────

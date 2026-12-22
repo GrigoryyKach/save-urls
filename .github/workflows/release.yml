@@ -1,7 +1,7 @@
 name: Release
 
-# Builds the Windows and Linux binaries and publishes one GitHub Release when a vX.Y.Z tag is pushed.
-# The NIMVORO launcher downloads SaveUrls-win-x64.zip (Windows) or SaveUrls-linux-x64.tar.gz (Linux) from the release (names set in nimvoro.json).
+# Builds the Windows, Linux and macOS (Apple Silicon) binaries and publishes one GitHub Release when a vX.Y.Z tag is pushed.
+# The NIMVORO launcher downloads SaveUrls-win-x64.zip (Windows) SaveUrls-linux-x64.tar.gz (Linux) or SaveUrls-macos-arm64.tar.gz (macOS) from the release (names set in nimvoro.json).
 on:
   push:
     tags: ["v*"]
@@ -92,8 +92,59 @@ jobs:
           name: linux
           path: SaveUrls-linux-x64.tar.gz
 
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version matches the tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          v=$(grep -m1 -E '^version *=' Cargo.toml | sed -E 's/.*"(.+)".*/\1/')
+          if [ "$REF_TYPE" = "tag" ] && [ "$REF_NAME" != "v$v" ]; then
+            echo "Tag $REF_NAME does not match version $v"
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Tests
+        run: cargo test --release
+
+      - name: Build and package
+        run: bash package-macos.sh
+
+      # Portable mode (a library.json next to the binary) keeps the run away from any real data.
+      - name: Smoke test
+        run: |
+          d=$(mktemp -d)
+          tar -xzf target/release/SaveUrls-macos-arm64.tar.gz -C "$d"
+          codesign --verify --strict "$d/Save URLs.app"
+          echo '{}' > "$d/Save URLs.app/Contents/MacOS/library.json"
+          "$d/Save URLs.app/Contents/MacOS/SaveUrls" &
+          pid=$!
+          sleep 8
+          kill -0 "$pid"
+          screencapture -x macos-smoke.png || echo "::warning::screencapture failed"
+          kill "$pid"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-smoke
+          path: macos-smoke.png
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: target/release/SaveUrls-macos-arm64.tar.gz
+
   publish:
-    needs: [windows, linux]
+    needs: [windows, linux, macos]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -113,4 +164,4 @@ jobs:
           if [[ "$tag" != v* ]]; then
             tag="v$(grep -m1 -E '^version\s*=' Cargo.toml | sed -E 's/.*"(.+)".*/\1/')"
           fi
-          gh release create "$tag" dist/SaveUrls-win-x64.zip dist/SaveUrls-linux-x64.tar.gz --title "Save URLs $tag" --generate-notes --verify-tag
+          gh release create "$tag" dist/SaveUrls-win-x64.zip dist/SaveUrls-linux-x64.tar.gz dist/SaveUrls-macos-arm64.tar.gz --title "Save URLs $tag" --generate-notes --verify-tag

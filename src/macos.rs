@@ -9,7 +9,11 @@ fn mac_start(mut refresh: impl FnMut() + 'static) {
     TRAY_OK.store(true, Ordering::SeqCst);
     TrayIconEvent::set_event_handler(Some(|event| {
         if matches!(event, TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }) {
-            std::thread::spawn(|| save_from_clipboard(true));
+            let click = hub().store.lock().unwrap().lib.settings.click;
+            match click {
+                store::ClickAction::Save => { std::thread::spawn(|| save_from_clipboard(true)); }
+                store::ClickAction::Open => hub().send(Event::Show),
+            }
         }
     }));
     let manager = GlobalHotKeyManager::new().ok();

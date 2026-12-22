@@ -1,6 +1,6 @@
 # Save URLs
 
-A link library for Windows and Linux that lives in the tray. Copy the address of an interesting site, click the tray icon, and the link is saved;
+A link library for Windows, Linux and macOS that lives in the tray. Copy the address of an interesting site, click the tray icon, and the link is saved;
 the app takes its title from the page itself. In the window you can sort links into folders, describe them and find them quickly.
 
 Written in Rust (eframe/egui): a single executable with no dependencies, and the library is stored only on your computer.
@@ -23,6 +23,23 @@ Settings → Appearance → Theme: System (default, follows the Windows setting 
 
 - **Windows** 10/11 x64: `SaveUrls-win-x64.zip` from the release, or via the NIMVORO launcher.
 - **Linux** x86_64, X11 and Wayland (built on Ubuntu 22.04, glibc 2.35 or newer): `SaveUrls-linux-x64.tar.gz` from the release, or via the NIMVORO launcher.
+- **macOS** on Apple Silicon (no Intel build): `SaveUrls-macos-arm64.tar.gz` from the release, or via the NIMVORO launcher.
+
+## macOS
+
+The recommended way is to install through the NIMVORO launcher. If you download the archive in a browser, unpack it, move `Save URLs.app` to Applications
+and open it once. The app is signed ad hoc and not notarized, so macOS blocks that first start: go to System Settings → Privacy & Security and click **Open Anyway**.
+
+Differences on the Mac:
+
+- The icon is in the menu bar: a left click saves the link from the clipboard (or opens the library, as chosen in Settings), a right click opens the menu.
+- The global shortcut is Control+Option+S; inside the window use Command instead of Ctrl.
+- "Start with Windows" in Settings means start at login (`~/Library/LaunchAgents/local.save-urls.plist`).
+- Clicking a notification does not open the link.
+- The library is `~/Library/Application Support/Save URLs/library.json`.
+- There is no built-in self-update: the launcher updates the app, and without it the **Update** button opens the release page.
+
+To build the app bundle yourself on an Apple Silicon Mac: `bash package-macos.sh` (the result is in `target/release`).
 
 ## Run
 
@@ -67,6 +84,10 @@ Linux notes:
 - **In the window**: Ctrl+V, the "Add link" button, or the "In the clipboard: ..." bar above the list.
 
 After saving from the tray, a system notification appears (on Windows); clicking it opens the link so you can add a description or pick a folder.
+**Offer to save copied links** (off by default, turn it on in Settings): when you copy a link that is not in the library yet, a small window appears for 5 seconds
+in the corner of the screen without taking the focus. Pick a folder and press **Add…** to open the editor; the link is stored only when you save it there.
+On GNOME on Wayland the clipboard cannot be watched, so the window does not appear.
+
 The same link is not saved twice (compared without `https://`, `www.` and a trailing `/`).
 
 The link is found in any copied text: "look: https://...", `www.site.com`, or just `github.com/user/repo` or `t.me/channel`.
@@ -105,7 +126,7 @@ Window shortcuts: Ctrl+V saves the link from the clipboard, Ctrl+N adds a link, 
 
 ## Where the library is stored
 
-`%APPDATA%\Save URLs\library.json` on Windows, `~/.config/Save URLs/library.json` on Linux: links, folders and settings (including language and theme). Writes are atomic (through a temporary file),
+`%APPDATA%\Save URLs\library.json` on Windows, `~/.config/Save URLs/library.json` on Linux, `~/Library/Application Support/Save URLs/library.json` on macOS: links, folders and settings (including language and theme). Writes are atomic (through a temporary file),
 and once per run the previous version is copied to `library.bak.json`. Library format 2 (1.7.0) adds a `parent` and an `expanded` flag to every folder;
 a library from an older version is upgraded on first start: every folder becomes a top-level folder in the same order, and the old file is kept as
 `library.json.bak-1` before anything is written. If the file turns out to be damaged, the program does not overwrite it
@@ -131,6 +152,8 @@ src/update_ui.rs  shared: self-update progress bar
 src/win.rs      Windows: tray icon in its own thread, clipboard, hotkey, notifications, autostart, WinHTTP
 src/linux.rs    Linux: same interface as win.rs (tray-icon on a GTK thread, arboard, global-hotkey, notify-rust, curl, a unix socket for the single instance)
 src/store.rs    data model and library.json
+src/offer.rs    the "save this link?" window: a short-lived second process of the same executable
+src/macos.rs    macOS additions to linux.rs: menu bar, hotkey, start at login
 src/search.rs   search: match scoring, typos, layout, highlighting
 src/urlx.rs     finding a link in text, the domain, parsing the title from HTML
 build.rs        embeds assets/icon.ico and version info into the exe (windres for the GNU toolchain, rc.exe for MSVC)
@@ -157,7 +180,7 @@ If a new version exists, the "Update" button hands the update to the launcher, a
 
 The release is built by GitHub Actions when a tag is pushed: bump the version in `Cargo.toml`, then `git tag v{version} && git push --tags`.
 
-Without the launcher, the **Update** button updates the app by itself: it downloads the release archive from GitHub, checks its SHA-256 against the digest GitHub publishes for the asset, swaps the files (the old ones become `*.old`, are removed on the next start, and any failure rolls back) and restarts. If the app folder is not writable, the release page opens instead. Settings and the launcher language marker are never replaced.
+Without the launcher, the **Update** button updates the app by itself: it downloads the release archive from GitHub, checks its SHA-256 against the digest GitHub publishes for the asset, swaps the files (the old ones become `*.old`, are removed on the next start, and any failure rolls back) and restarts. If the app folder is not writable, and always on macOS, the release page opens instead. Settings and the launcher language marker are never replaced.
 
 ## Support
 

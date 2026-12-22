@@ -195,13 +195,24 @@ pub fn run() -> eframe::Result<()> {
     )
 }
 impl eframe::App for Window {
-    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if !self.positioned {
             if let Some(size) = ctx.input(|i| i.viewport().monitor_size) {
-                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(
-                    (size.x - WIDTH - 22.).max(0.),
-                    (size.y - HEIGHT - 90.).max(0.),
-                )));
+                // The bottom right corner of the monitor the window opened on, which need not start at 0,0.
+                let origin = frame
+                    .winit_window()
+                    .and_then(|w| w.current_monitor())
+                    .map_or(egui::Pos2::ZERO, |m| {
+                        let at = m.position();
+                        egui::pos2(at.x as f32, at.y as f32) / ctx.pixels_per_point()
+                    });
+                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(
+                    origin
+                        + egui::vec2(
+                            (size.x - WIDTH - 22.).max(0.),
+                            (size.y - HEIGHT - 90.).max(0.),
+                        ),
+                ));
                 self.positioned = true;
             }
         }
@@ -234,7 +245,12 @@ impl eframe::App for Window {
                         .color(p.text),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("×").on_hover_text(t.close_esc).clicked() {
+                        let (r, _) =
+                            ui.allocate_exact_size(egui::vec2(22., 22.), egui::Sense::hover());
+                        let id = egui::Id::unique("offer-close");
+                        if kit::icon_button(ui, r, id, kit::icon_close, t.close_esc, false, &p)
+                            .clicked()
+                        {
                             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                         }
                     });
@@ -286,7 +302,9 @@ impl eframe::App for Window {
                                 }
                             });
                         });
-                    if theme::button(ui, t.save, Btn::Primary, &p).clicked() && !self.done {
+                    // Opens the editor, nothing is saved yet.
+                    let add = strings::lang().pick("Add…", "Добавить…", "Додати…");
+                    if theme::button(ui, add, Btn::Primary, &p).clicked() && !self.done {
                         self.done = true;
                         println!("{}", serde_json::to_string(&self.offer.selected).unwrap());
                         ui.ctx().send_viewport_cmd(ViewportCommand::Close);
@@ -309,6 +327,7 @@ mod tests {
                 .as_nanos()
         ));
         let mut st = Store::load_from(Some(path.clone()));
+        st.lib.settings.offer_save = true;
         let folder = st.add_folder("Archive");
         let url = "https://www.example.org/Read/";
         let crate::store::Added::New(id) = st.add_url(url, Some(Some(folder))) else {
@@ -327,13 +346,21 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
     #[test]
-    fn old_settings_default_on_and_disabled_roundtrips() {
-        let mut s: crate::store::Settings = serde_json::from_str("{}").unwrap();
-        assert!(s.offer_save);
-        s.offer_save = false;
-        let s: crate::store::Settings =
-            serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
-        assert!(!s.offer_save);
+    fn offer_is_off_by_default_and_the_saved_choice_is_kept() {
+        assert!(!crate::store::Settings::default().offer_save);
+        // A library written by an older version has no such field.
+        let old: crate::store::Library =
+            serde_json::from_str(r#"{"version":2,"settings":{"notify":true}}"#).unwrap();
+        assert!(!old.settings.offer_save);
+        for on in [true, false] {
+            let s = crate::store::Settings {
+                offer_save: on,
+                ..Default::default()
+            };
+            let s: crate::store::Settings =
+                serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+            assert_eq!(s.offer_save, on);
+        }
     }
     #[test]
     fn disabled_duplicate_and_deleted_folder_are_ignored() {
